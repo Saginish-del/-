@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>365 Days — Hard Mode</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --card: #121215;
+      --border: #27272a;
+      --text: #fafafa;
+      --muted: #71717a;
+      --done: #22c55e;
+      --missed: #451a1a;
+      --missed-text: #f87171;
+      --today: #eab308;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px 14px 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .wrap { width: 100%; max-width: 720px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
+    .stats {
+      display: flex;
+      gap: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 9px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+    }
+    .stats b { color: var(--done); font-size: 15px; }
+    .stats .bad { color: var(--missed-text); }
+
+    .action-btn {
+      width: 100%;
+      padding: 14px;
+      margin-bottom: 16px;
+      border-radius: 12px;
+      border: none;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+    .action-btn.ready {
+      background: var(--done);
+      color: #052e16;
+    }
+    .action-btn.ready:active { transform: scale(0.98); }
+    .action-btn.locked {
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      cursor: not-allowed;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+      gap: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 14px;
+    }
+    .cell {
+      aspect-ratio: 1;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #141417;
+      color: #3f3f46;
+      font-size: 11px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      cursor: not-allowed;
+    }
+    .cell.done {
+      background: var(--done);
+      border-color: var(--done);
+      color: #052e16;
+    }
+    .cell.missed {
+      background: var(--missed);
+      border-color: #7f1d1d;
+      color: var(--missed-text);
+    }
+    .cell.today {
+      border: 2px solid var(--today);
+      color: var(--today);
+      background: #1c1917;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(234, 179, 8, 0.2);
+    }
+    .cell.today:active { transform: scale(0.9); }
+
+    .controls {
+      margin-top: 16px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    button.sec, label.btn {
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.sec:hover, label.btn:hover { color: var(--text); border-color: #52525b; }
+    input[type="file"] { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>365 дней</h1>
+      <div class="stats">
+        <div>Закрыто: <b id="count">0</b>/365</div>
+        <div>Пропуски: <b id="missed" class="bad">0</b></div>
+        <div>Стрик: <b id="streak">0</b> дн.</div>
+      </div>
+    </header>
+
+    <button id="mainBtn" class="action-btn ready" onclick="markToday()">Закрыть сегодня</button>
+
+    <div class="grid" id="grid"></div>
+
+    <div class="controls">
+      <div style="display:flex; gap:8px;">
+        <button class="sec" onclick="exportData()">Скачать бэкап</button>
+        <label class="btn">Загрузить бэкап<input type="file" accept=".json" onchange="importData(event)" /></label>
+      </div>
+      <button class="sec" onclick="resetAll()">Начать с 1-го дня</button>
+    </div>
+  </div>
+
+  <script>
+    const KEY = 'tracker_365_strict_v1';
+
+    function toLocalYMD(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseUTC(ymd) {
+      const [y, m, d] = ymd.split('-').map(Number);
+      return Date.UTC(y, m - 1, d);
+    }
+
+    let state = JSON.parse(localStorage.getItem(KEY)) || {
+      startDate: toLocalYMD(new Date()),
+      checked: {}
+    };
+
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify(state));
+      render();
+    }
+
+    function markToday() {
+      const todayStr = toLocalYMD(new Date());
+      const dayIdx = Math.floor((parseUTC(todayStr) - parseUTC(state.startDate)) / 86400000);
+
+      if (dayIdx < 0 || dayIdx >= 365) return;
+      if (state.checked[todayStr]) return; // уже отмечено сегодня
+
+      state.checked[todayStr] = true;
+      save();
+    }
+
+    function updateTimer() {
+      const todayStr = toLocalYMD(new Date());
+      const dayIdx = Math.floor((parseUTC(todayStr) - parseUTC(state.startDate)) / 86400000);
+      const btn = document.getElementById('mainBtn');
+
+      if (dayIdx >= 365) {
+        btn.className = 'action-btn locked';
+        btn.disabled = true;
+        btn.textContent = '365 дней завершены';
+        return;
+      }
+
+      if (!state.checked[todayStr]) {
+        btn.className = 'action-btn ready';
+        btn.disabled = false;
+        btn.textContent = `Закрыть День ${dayIdx + 1} (${todayStr})`;
+      } else {
+        const now = new Date();
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        const diff = Math.max(0, tomorrow - now);
+        const h = String(Math.floor(diff / 3600000)).padStart(2, '0');
+        const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, '0');
+        const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, '0');
+
+        btn.className = 'action-btn locked';
+        btn.disabled = true;
+        btn.textContent = `День ${dayIdx + 1} закрыт ✓  •  Следующий через ${h}:${m}:${s}`;
+      }
+    }
+
+    function render() {
+      const grid = document.getElementById('grid');
+      grid.innerHTML = '';
+
+      const todayStr = toLocalYMD(new Date());
+      const todayIdx = Math.floor((parseUTC(todayStr) - parseUTC(state.startDate)) / 86400000);
+      const startParts = state.startDate.split('-').map(Number);
+
+      let doneCount = 0;
+      let missedCount = 0;
+
+      for (let i = 0; i < 365; i++) {
+        const d = new Date(startParts[0], startParts[1] - 1, startParts[2] + i);
+        const dateStr = toLocalYMD(d);
+        const isDone = !!state.checked[dateStr];
+
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.textContent = i + 1;
+        cell.title = `День ${i + 1} (${dateStr})`;
+
+        if (isDone) {
+          cell.classList.add('done');
+          doneCount++;
+        } else if (i < todayIdx) {
+          cell.classList.add('missed');
+          missedCount++;
+        } else if (i === todayIdx) {
+          cell.classList.add('today');
+          cell.onclick = markToday;
+        }
+
+        grid.appendChild(cell);
+      }
+
+      // Стрик подряд до сегодня
+      let streak = 0;
+      let cursor = new Date();
+      if (!state.checked[toLocalYMD(cursor)]) {
+        cursor.setDate(cursor.getDate() - 1);
+      }
+      while (state.checked[toLocalYMD(cursor)]) {
+        streak++;
+        cursor.setDate(cursor.getDate() - 1);
+      }
+
+      document.getElementById('count').textContent = doneCount;
+      document.getElementById('missed').textContent = missedCount;
+      document.getElementById('streak').textContent = streak;
+      updateTimer();
+    }
+
+    function resetAll() {
+      if (!confirm('Точно сбросить весь прогресс и начать с Дня 1 сегодня?')) return;
+      state = { startDate: toLocalYMD(new Date()), checked: {} };
+      save();
+    }
+
+    function exportData() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `365-strict-${toLocalYMD(new Date())}.json`;
+      a.click();
+    }
+
+    function importData(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (parsed.startDate && parsed.checked) { state = parsed; save(); }
+        } catch { alert('Кривой файл бэкапа'); }
+      };
+      reader.readAsText(file);
+    }
+
+    render();
+    setInterval(updateTimer, 1000);
+  </script>
+</body>
+</html>
